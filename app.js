@@ -4,7 +4,7 @@ import {
   runTransaction, query, limitToLast, get, goOnline, off,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { WORD_LISTS } from "./words.js";
+import { drawBoard } from "./words.js";
 
 const MAX_PLAYERS = 16;
 const BOARD_SIZE = 12;
@@ -198,16 +198,15 @@ const isOnline = pid => !!(S.conns[pid] && Object.keys(S.conns[pid]).length);
 const isRecent = pid => isOnline(pid) || (S.players[pid]?.seen && now() - S.players[pid].seen < RECENT_MS);
 
 $("deal-btn").onclick = async () => {
-  const listKey = "everyday";
+  const listKey = "brysbaert";
   const size = BOARD_SIZE;
-  const list = WORD_LISTS[listKey].words;
   const eligible = Object.keys(S.players).filter(isRecent).slice(0, MAX_PLAYERS);
   if (!eligible.includes(S.pid)) eligible.push(S.pid);
   $("deal-btn").disabled = true;
   try {
     const res = await runTransaction(ref(db, `${ROOT}/${S.room}/game`), cur => {
       if (cur && cur.round && now() - cur.round.at < 2500) return; // someone just dealt; don't double-deal
-      const words = shuffle(list).slice(0, size);
+      const words = shuffle(drawBoard(size)); // team words = first two after shuffling
       const order = shuffle(eligible);
       const half = Math.ceil(order.length / 2);
       const swap = Math.random() < 0.5;

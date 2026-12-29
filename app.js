@@ -68,30 +68,24 @@ const rulesHTML = `
 $("rules-text-1").innerHTML = rulesHTML;
 $("rules-text-2").innerHTML = rulesHTML;
 
-const roomFromHash = () => decodeURIComponent(location.hash.slice(1));
-$("room-input").value = roomFromHash() || "";
+const ROOM = "main";
 $("name-input").value = localStorage.getItem("cf_name") || "";
 
 $("join-btn").onclick = () => tryJoin(false);
-for (const id of ["room-input", "name-input"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") tryJoin(false); });
+$("name-input").addEventListener("keydown", e => { if (e.key === "Enter") tryJoin(false); });
 
-window.addEventListener("hashchange", () => {
-  const r = keyOf(roomFromHash());
-  if (S.joined && r && r !== S.room) { leave(false).then(() => { $("room-input").value = roomFromHash(); tryJoin(true); }); }
-});
 
 // auto-rejoin after refresh
 const saved = JSON.parse(sessionStorage.getItem("cf_session") || "null");
-if (saved && keyOf(roomFromHash()) === saved.room) { $("name-input").value = saved.name; tryJoin(true); }
+if (saved && saved.room === ROOM) { $("name-input").value = saved.name; tryJoin(true); }
 
 // ---------- join / leave ----------
 async function tryJoin(force) {
-  const roomRaw = $("room-input").value.trim();
+  const roomRaw = ROOM;
   const name = $("name-input").value.trim().slice(0, 24);
   const room = keyOf(roomRaw), pid = keyOf(name);
   const warn = $("join-warning");
   warn.classList.add("hidden");
-  if (!room) return showWarn("Pick a room name.");
   if (!pid) return showWarn("Enter your name.");
   $("join-btn").disabled = true;
   try {
@@ -124,7 +118,7 @@ async function enter(room, roomRaw, pid, name, existed) {
   Object.assign(S, { room, pid, name, joined: true, leaving: false, crossed: {}, marks: {} });
   localStorage.setItem("cf_name", name);
   sessionStorage.setItem("cf_session", JSON.stringify({ room, name }));
-  if (keyOf(roomFromHash()) !== room) history.replaceState(null, "", "#" + encodeURIComponent(roomRaw || room));
+  if (location.hash) history.replaceState(null, "", location.pathname);
   const pRef = ref(db, `${ROOT}/${room}/players/${pid}`);
   await update(pRef, existed ? { name, seen: serverTimestamp() } : { name, joined: serverTimestamp(), seen: serverTimestamp() });
   registerPresence();
@@ -132,7 +126,6 @@ async function enter(room, roomRaw, pid, name, existed) {
   listen();
   $("join-screen").classList.add("hidden");
   $("game-screen").classList.remove("hidden");
-  $("room-label").innerHTML = `<b>${esc(roomRaw || room)}</b>`;
 }
 
 function registerPresence() {
@@ -184,11 +177,9 @@ $("leave-btn").onclick = async () => {
   await leave(true);
   $("game-screen").classList.add("hidden");
   $("join-screen").classList.remove("hidden");
-  $("room-label").textContent = "";
 };
 $("rejoin-btn").onclick = async () => {
   $("kicked").classList.add("hidden");
-  const roomRaw = roomFromHash() || S.room;
   const { room, pid, name } = S;
   S.seenSelf = false;
   await update(ref(db, `${ROOT}/${room}/players/${pid}`), { name, joined: serverTimestamp(), seen: serverTimestamp() });
@@ -196,8 +187,8 @@ $("rejoin-btn").onclick = async () => {
   sysChat(`${name} rejoined`);
 };
 $("copy-link-btn").onclick = async () => {
-  try { await navigator.clipboard.writeText(location.href); $("copy-link-btn").textContent = "Copied!"; }
-  catch { prompt("Copy this link:", location.href); }
+  try { await navigator.clipboard.writeText(location.origin + location.pathname); $("copy-link-btn").textContent = "Copied!"; }
+  catch { prompt("Copy this link:", location.origin + location.pathname); }
   setTimeout(() => { $("copy-link-btn").textContent = "Copy link"; }, 1500);
 };
 

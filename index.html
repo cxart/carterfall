@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Carterfall</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="conn-banner" class="conn-banner hidden">Reconnecting…</div>
+
+  <header>
+    <h1>Carterfall</h1>
+    <div id="room-label" class="room-label"></div>
+  </header>
+
+  <main id="join-screen" class="card join">
+    <label>Room <input id="room-input" maxlength="40" autocomplete="off"></label>
+    <label>Name <input id="name-input" maxlength="24" autocomplete="off"></label>
+    <div id="join-warning" class="warning hidden"></div>
+    <button id="join-btn" class="primary">Join</button>
+    <p class="hint">Rejoin with the same name to get your word back.</p>
+    <details class="rules"><summary>Rules</summary><div id="rules-text-1"></div></details>
+  </main>
+
+  <main id="game-screen" class="game hidden">
+    <section class="col-main">
+      <div class="card word-card">
+        <div id="my-word" class="my-word">—</div>
+        <div id="round-meta" class="round-meta"></div>
+      </div>
+      <div class="card">
+        <div id="board" class="board"></div>
+      </div>
+      <div class="card controls row">
+        <button id="deal-btn" class="primary">New round</button>
+        <button id="timer-btn">Timer</button>
+        <div id="timer" class="timer"></div>
+      </div>
+      <div id="last-round" class="card last-round hidden"></div>
+    </section>
+
+    <aside class="col-side">
+      <div class="card">
+        <h2>Players <span id="player-count" class="muted"></span></h2>
+        <ul id="players" class="players"></ul>
+      </div>
+      <details class="card rules"><summary>Rules</summary><div id="rules-text-2"></div></details>
+      <div class="row footer-row">
+        <button id="copy-link-btn">Copy link</button>
+        <button id="leave-btn" class="subtle">Leave</button>
+      </div>
+    </aside>
+  </main>
+
+  <div id="kicked" class="modal hidden">
+    <div class="card">
+      <p>You were removed.</p>
+      <button id="rejoin-btn" class="primary">Rejoin</button>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

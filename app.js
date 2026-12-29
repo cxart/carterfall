@@ -68,7 +68,8 @@ const rulesHTML = `
 $("rules-text-1").innerHTML = rulesHTML;
 $("rules-text-2").innerHTML = rulesHTML;
 
-const ROOM = "main";
+// ?room=xyz opens a private room (used for testing); everyone else gets "main".
+const ROOM = keyOf(new URLSearchParams(location.search).get("room") || "") || "main";
 $("name-input").value = localStorage.getItem("cf_name") || "";
 
 $("join-btn").onclick = () => tryJoin(false);

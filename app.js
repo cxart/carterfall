@@ -281,16 +281,6 @@ function render() {
     return `<li><span class="dot${on ? "" : " off"}" title="${on ? "connected" : "disconnected"}"></span>${markHTML}<span class="pname${p === S.pid ? " me" : ""}" data-p="${esc(p)}">${esc(pl.name)}${p === S.pid ? " (you)" : ""}</span>${tag}${kick}</li>`;
   }).join("");
 
-  // last round
-  const last = S.game && S.game.last;
-  if (last && last.assign) {
-    const teams = [[], []];
-    for (const [p, t] of Object.entries(last.assign)) teams[t].push(last.names?.[p] || p);
-    $("last-round").innerHTML = `<h2>Last round</h2><div class="teams">
-      <div class="team a"><div class="tw">${esc(last.teamWords[0])}</div><div class="tn">${teams[0].map(esc).join(", ")}</div></div>
-      <div class="team b"><div class="tw">${esc(last.teamWords[1])}</div><div class="tn">${teams[1].map(esc).join(", ")}</div></div></div>`;
-    $("last-round").classList.remove("hidden");
-  } else $("last-round").classList.add("hidden");
 
   renderTimer();
 }

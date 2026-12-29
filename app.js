@@ -9,7 +9,8 @@ import { drawBoard } from "./words.js";
 const MAX_PLAYERS = 16;
 const BOARD_SIZE = 12;
 const RECENT_MS = 3 * 60 * 1000;   // offline players seen this recently still get dealt in
-const TIMER_MS = 60 * 1000;
+const DEBATE_MS = 90 * 1000;
+const VOTE_MS = 30 * 1000;
 const ROOT = "carterfall/rooms";
 
 const app = initializeApp(firebaseConfig);
@@ -43,8 +44,8 @@ onValue(ref(db, ".info/serverTimeOffset"), s => { serverOffset = s.val() || 0; }
 
 const S = {
   room: null, pid: null, name: null, joined: false, leaving: false,
-  players: {}, conns: {}, game: null, timer: null, chat: [],
-  crossed: {}, marks: {}, kickArm: null, unsubs: [], connKey: null,
+  players: {}, conns: {}, game: null, chat: [],
+  crossed: {}, marks: {}, kickArm: null, claim: null, votes: {}, picking: null, unsubs: [], connKey: null,
 };
 
 // ---------- connection banner ----------
@@ -63,7 +64,8 @@ const rulesHTML = `
 <ul>
   <li>Two secret teams. Each team gets a different word from the same 12-word board.</li>
   <li>Talk. Find your teammates without giving your word away.</li>
-  <li>To win: name your whole team, then start the timer (correct when it ends = win), or guess the other team's word (ends the round right away).</li>
+  <li>When you think you know two teammates, press <b>Clap</b> and pick them.</li>
+  <li>Everyone else gets 90 seconds to debate what your team's word is, then 30 seconds to vote for it on the board.</li>
 </ul>`;
 $("rules-text-1").innerHTML = rulesHTML;
 $("rules-text-2").innerHTML = rulesHTML;
@@ -156,7 +158,8 @@ function listen() {
   });
   sub("conns", s => { S.conns = s.val() || {}; render(); });
   sub("game", s => { S.game = s.val(); render(); });
-  sub("timer", s => { S.timer = s.val(); render(); });
+  sub("claim", s => { S.claim = s.val(); render(); });
+  sub("votes", s => { S.votes = s.val() || {}; render(); });
 }
 function stopListening() { S.unsubs.forEach(f => f()); S.unsubs = []; }
 
@@ -170,7 +173,7 @@ async function leave(removeSeat) {
     await onDisconnect(ref(db, `${base}/players/${S.pid}/seen`)).cancel();
     if (removeSeat) { await remove(ref(db, `${base}/players/${S.pid}`)); sysChat(`${S.name} left`, base); }
   } catch (e) { console.error(e); }
-  Object.assign(S, { joined: false, connKey: null, seenSelf: false, players: {}, conns: {}, game: null, timer: null, chat: [] });
+  Object.assign(S, { joined: false, connKey: null, seenSelf: false, players: {}, conns: {}, game: null, chat: [] });
   sessionStorage.removeItem("cf_session");
 }
 
@@ -218,23 +221,117 @@ $("deal-btn").onclick = async () => {
       };
     });
     if (res.committed) {
-      await remove(ref(db, `${ROOT}/${S.room}/timer`));
+      S.picking = null;
+      await Promise.all([remove(ref(db, `${ROOT}/${S.room}/claim`)), remove(ref(db, `${ROOT}/${S.room}/votes`))]);
       sysChat(`${S.name} started round ${res.snapshot.val().round.n}`);
     }
   } catch (e) { console.error(e); }
   finally { setTimeout(() => { $("deal-btn").disabled = false; }, 800); }
 };
 
-$("timer-btn").onclick = async () => {
-  const t = S.timer;
-  if (t && t.endsAt > now()) {
-    await remove(ref(db, `${ROOT}/${S.room}/timer`));
-    sysChat(`${S.name} cancelled the timer`);
-  } else {
-    await set(ref(db, `${ROOT}/${S.room}/timer`), { endsAt: now() + TIMER_MS, by: S.name });
-    sysChat(`${S.name} started the 1-minute timer`);
-  }
+// ---------- clap / debate / vote ----------
+function claimState() {
+  const round = S.game && S.game.round;
+  const c = S.claim;
+  if (!round || !c || c.round !== round.n) return null;
+  const voters = Object.keys(round.assign).filter(p => p !== c.by && !(c.mates || []).includes(p));
+  const votes = {};
+  for (const [p, v] of Object.entries(S.votes)) if (v && v.r === round.n && voters.includes(p)) votes[p] = v.w;
+  const allVoted = voters.length > 0 && voters.every(p => votes[p]);
+  const t = now();
+  const phase = t < c.debateEnds ? "debate" : (t < c.voteEnds && !allVoted) ? "vote" : "done";
+  return { round, c, voters, votes, phase, left: Math.max(0, (phase === "debate" ? c.debateEnds : c.voteEnds) - t) };
+}
+
+$("clap-btn").onclick = () => {
+  const round = S.game && S.game.round;
+  if (!round || claimState()) return;
+  S.picking = S.picking ? null : [];
+  render();
 };
+
+async function submitClap() {
+  const round = S.game && S.game.round;
+  const mates = S.picking;
+  if (!round || !mates || mates.length !== 2) return;
+  S.picking = null;
+  const res = await runTransaction(ref(db, `${ROOT}/${S.room}/claim`), cur => {
+    if (cur && cur.round === round.n) return; // someone already clapped this round
+    const t = now();
+    return { round: round.n, by: S.pid, mates, debateEnds: t + DEBATE_MS, voteEnds: t + DEBATE_MS + VOTE_MS };
+  });
+  if (res.committed) await remove(ref(db, `${ROOT}/${S.room}/votes`));
+  render();
+}
+
+function skipToVote() {
+  const st = claimState();
+  if (!st || st.phase !== "debate") return;
+  const t = now();
+  update(ref(db, `${ROOT}/${S.room}/claim`), { debateEnds: t, voteEnds: t + VOTE_MS });
+}
+
+const nm = p => esc(S.game?.round?.names?.[p] || S.players[p]?.name || p);
+const clock = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+function renderClaim() {
+  const el = $("claim");
+  const st = claimState();
+  const round = S.game && S.game.round;
+  const amIn = round && round.assign && S.pid in round.assign;
+  $("clap-btn").disabled = !round || !amIn || !!st;
+  $("clap-btn").textContent = S.picking ? "Cancel" : "👏 Clap";
+
+  if (S.picking && !st) {
+    el.classList.remove("hidden");
+    el.innerHTML = `<div class="claim-title">Tap 2 teammates in the player list (${S.picking.length}/2)</div>
+      <div class="claim-sub">${S.picking.map(nm).join(" & ") || "&nbsp;"}</div>
+      <button id="confirm-clap" class="primary" ${S.picking.length === 2 ? "" : "disabled"}>Clap with them</button>`;
+    $("confirm-clap").onclick = submitClap;
+    return "pick" + S.picking.join();
+  }
+  if (!st) { el.classList.add("hidden"); el.innerHTML = ""; return "none"; }
+
+  const { c, voters, votes, phase, left } = st;
+  const trio = [c.by, ...(c.mates || [])];
+  const isVoter = voters.includes(S.pid);
+  const who = `<b>${nm(c.by)}</b> clapped with <b>${nm(c.mates[0])}</b> & <b>${nm(c.mates[1])}</b>`;
+  el.classList.remove("hidden");
+  if (phase === "debate") {
+    el.innerHTML = `<div class="claim-sub">${who}</div>
+      <div class="claim-title">Debate <span class="clock">${clock(left)}</span></div>
+      <div class="claim-sub">${isVoter ? "What is their word?" : "Everyone else is debating your word."}</div>
+      <button id="skip-vote">Vote now</button>`;
+    $("skip-vote").onclick = skipToVote;
+  } else if (phase === "vote") {
+    const n = Object.keys(votes).length;
+    el.innerHTML = `<div class="claim-sub">${who}</div>
+      <div class="claim-title">Vote <span class="clock">${clock(left)}</span></div>
+      <div class="claim-sub">${isVoter ? (votes[S.pid] ? `You voted <b>${esc(votes[S.pid])}</b>. Tap another word to change.` : "Tap their word on the board.") : "Everyone else is voting."} · ${n}/${voters.length} voted</div>`;
+  } else {
+    const round = st.round;
+    const team = round.assign[c.by];
+    const theirWord = round.teamWords[team];
+    const right = trio.every(p => round.assign[p] === team);
+    const tally = {};
+    Object.values(votes).forEach(w => { tally[w] = (tally[w] || 0) + 1; });
+    const sorted = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+    const top = sorted.length ? sorted[0][1] : 0;
+    const winners = sorted.filter(([, k]) => k === top).map(([w]) => w);
+    const teams = [[], []];
+    Object.entries(round.assign).forEach(([p, t]) => teams[t].push(nm(p)));
+    el.innerHTML = `<div class="claim-sub">${who}</div>
+      <div class="result-row"><span>Clap</span><b class="${right ? "good" : "bad"}">${right ? "✓ all 3 on the same team" : "✗ not all on the same team"}</b></div>
+      <div class="result-row"><span>Their word</span><b>${esc(theirWord)}</b></div>
+      <div class="result-row"><span>Vote</span><b class="${winners.length === 1 && winners[0] === theirWord ? "good" : "bad"}">${sorted.length ? winners.map(esc).join(" / ") + ` (${top})` : "no votes"}</b></div>
+      <div class="tally">${sorted.map(([w, k]) => `<span>${esc(w)} ${k}</span>`).join("") }</div>
+      <div class="teams">
+        <div class="team"><div class="tw">${esc(round.teamWords[0])}</div><div class="tn">${teams[0].join(", ")}</div></div>
+        <div class="team"><div class="tw">${esc(round.teamWords[1])}</div><div class="tn">${teams[1].join(", ")}</div></div>
+      </div>`;
+  }
+  return phase + (phase === "vote" ? JSON.stringify(votes) : "");
+}
 
 function sysChat() {}
 
@@ -263,7 +360,10 @@ function render() {
     const order = shuffle(round.words, rng(hashStr(`${S.pid}|${round.n}|${round.at}`)));
     const crossed = S.crossed[round.n] || (S.crossed[round.n] = {});
     const mine = inRound ? round.teamWords[myTeam] : null;
-    const html = order.map(w => `<div class="word${w === mine ? " mine" : ""}${crossed[w] ? " crossed" : ""}" data-w="${esc(w)}">${esc(w)}</div>`).join("");
+    const st = claimState();
+    const myVote = st && st.phase !== "debate" ? st.votes[S.pid] : null;
+    const voting = st && st.phase === "vote" && st.voters.includes(S.pid);
+    const html = order.map(w => `<div class="word${w === mine ? " mine" : ""}${crossed[w] && !voting ? " crossed" : ""}${w === myVote ? " voted" : ""}" data-w="${esc(w)}">${esc(w)}</div>`).join("");
     if (board.dataset.html !== html) { board.innerHTML = html; board.dataset.html = html; }
   } else if (board.innerHTML) { board.innerHTML = ""; board.dataset.html = ""; }
 
@@ -278,29 +378,24 @@ function render() {
     const m = marks[p];
     const markHTML = p === S.pid ? `<span class="mark"></span>` : `<span class="mark ${m || ""}">${m === "same" ? "✓" : m === "diff" ? "✗" : ""}</span>`;
     const kick = p === S.pid ? "" : `<button class="kick${S.kickArm === p ? " confirm" : ""}" data-kick="${esc(p)}">${S.kickArm === p ? "Remove?" : "×"}</button>`;
-    return `<li><span class="dot${on ? "" : " off"}" title="${on ? "connected" : "disconnected"}"></span>${markHTML}<span class="pname${p === S.pid ? " me" : ""}" data-p="${esc(p)}">${esc(pl.name)}${p === S.pid ? " (you)" : ""}</span>${tag}${kick}</li>`;
+    const pickable = S.picking && p !== S.pid && round && round.assign && p in round.assign;
+    const picked = S.picking && S.picking.includes(p);
+    return `<li class="${pickable ? "pickable" : ""}${picked ? " picked" : ""}" data-p="${esc(p)}"><span class="dot${on ? "" : " off"}" title="${on ? "connected" : "disconnected"}"></span>${markHTML}<span class="pname${p === S.pid ? " me" : ""}" data-p="${esc(p)}">${esc(pl.name)}${p === S.pid ? " (you)" : ""}</span>${tag}${kick}</li>`;
   }).join("");
 
 
-  renderTimer();
+  S.claimKey = renderClaim();
 }
 
-function renderTimer() {
-  const t = S.timer, el = $("timer");
-  if (!t) { el.textContent = ""; el.classList.remove("done"); $("timer-btn").textContent = "Timer"; return; }
-  const left = t.endsAt - now();
-  if (left > 0) {
-    const s = Math.ceil(left / 1000);
-    el.textContent = `0:${String(s).padStart(2, "0")}`;
-    el.classList.remove("done");
-    $("timer-btn").textContent = "Stop timer";
-  } else {
-    el.textContent = "Time's up!";
-    el.classList.add("done");
-    $("timer-btn").textContent = "Timer";
-  }
-}
-setInterval(() => { if (S.joined) renderTimer(); }, 250);
+// tick: re-render when the phase changes, otherwise just update the clock
+setInterval(() => {
+  if (!S.joined) return;
+  const st = claimState();
+  const key = st ? st.phase : "none";
+  if (key !== S.tickKey) { S.tickKey = key; render(); return; }
+  const ck = document.querySelector("#claim .clock");
+  if (ck && st) ck.textContent = clock(st.left);
+}, 250);
 
 
 // ---------- clicks ----------
@@ -308,6 +403,11 @@ $("board").addEventListener("click", e => {
   const w = e.target.closest(".word")?.dataset.w;
   const round = S.game && S.game.round;
   if (!w || !round) return;
+  const st = claimState();
+  if (st && st.phase === "vote" && st.voters.includes(S.pid)) {
+    set(ref(db, `${ROOT}/${S.room}/votes/${S.pid}`), { w, r: round.n });
+    return;
+  }
   const c = S.crossed[round.n] || (S.crossed[round.n] = {});
   c[w] = !c[w];
   render();
@@ -330,6 +430,12 @@ $("players").addEventListener("click", e => {
   }
   const p = e.target.closest("[data-p]")?.dataset.p;
   const round = S.game && S.game.round;
+  if (S.picking && p && p !== S.pid && round && round.assign && p in round.assign) {
+    if (S.picking.includes(p)) S.picking = S.picking.filter(x => x !== p);
+    else if (S.picking.length < 2) S.picking.push(p);
+    render();
+    return;
+  }
   if (p && p !== S.pid && round) {
     const m = S.marks[round.n] || (S.marks[round.n] = {});
     m[p] = m[p] === "same" ? "diff" : m[p] === "diff" ? undefined : "same";

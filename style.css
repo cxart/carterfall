@@ -114,3 +114,22 @@ button:disabled { opacity: .5; cursor: default; }
 }
 input, select, button { font-size: 16px; } /* stops iPhone zooming in on inputs */
 button, .word, .pname { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+/* clap / debate / vote */
+.claim { text-align: center; border-color: var(--accent); }
+.claim-title { font-size: 22px; font-weight: bold; margin: 4px 0; }
+.claim-sub { color: var(--muted); font-size: 14px; }
+.claim-sub b { color: var(--ink); }
+.claim button { margin-top: 10px; }
+.clock { font-variant-numeric: tabular-nums; color: var(--accent); }
+.result-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); text-align: left; }
+.result-row span { color: var(--muted); }
+.good { color: var(--good); }
+.bad { color: var(--accent); }
+.tally { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.tally span { background: #f6f2ea; border-radius: 6px; padding: 2px 8px; }
+.claim .team .tw { color: var(--ink); }
+.word.voted { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; }
+.players li.pickable { cursor: pointer; background: #fbf3df; }
+.players li.picked { background: var(--accent); }
+.players li.picked .pname { color: #fff; font-weight: bold; }
